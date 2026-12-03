@@ -20,13 +20,19 @@ import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-data class ImageCompressionOutput(
-    val savedMedia: SavedMediaResult,
-    val outputWidth: Int,
-    val outputHeight: Int,
-    val exifPreserved: Boolean,
-    val elapsedMs: Long
-)
+sealed interface ImageCompressionResult {
+    data class Completed(
+        val savedMedia: SavedMediaResult,
+        val outputWidth: Int,
+        val outputHeight: Int,
+        val exifPreserved: Boolean,
+        val elapsedMs: Long
+    ) : ImageCompressionResult
+
+    data class Skipped(
+        val reason: String
+    ) : ImageCompressionResult
+}
 
 /**
  * Offline, memory-bounded image compressor using:
@@ -47,9 +53,10 @@ class ImageCompressor(
     suspend fun compress(
         sourceUri: Uri,
         displayName: String,
+        originalBytes: Long,
         settings: CompressionSettings,
         onProgress: (Float, String) -> Unit
-    ): ImageCompressionOutput = withContext(Dispatchers.IO) {
+    ): ImageCompressionResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
         val tempFile = File.createTempFile("mediaopt_img_", ".${settings.imageFormat.extension}", appContext.cacheDir)
 
@@ -118,6 +125,15 @@ class ImageCompressor(
                 )
             }
 
+            // Skip publishing if re-encoding made the image equal or larger than the original.
+            val outputBytes = tempFile.length()
+            if (originalBytes > 0L && outputBytes >= originalBytes) {
+                tempFile.delete()
+                return@withContext ImageCompressionResult.Skipped(
+                    reason = "Already optimized - output would be larger"
+                )
+            }
+
             onProgress(0.90f, "Saving to MediaStore")
             coroutineContext.ensureActive()
 
@@ -132,7 +148,7 @@ class ImageCompressor(
 
             onProgress(1f, "Completed")
 
-            ImageCompressionOutput(
+            ImageCompressionResult.Completed(
                 savedMedia = saved,
                 outputWidth = finalWidth,
                 outputHeight = finalHeight,

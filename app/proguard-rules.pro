@@ -19,3 +19,14 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Media3 Transformer / Effect / Common keep rules for R8 full mode.
+# Transformer instantiates DefaultVideoFrameProcessor and muxers/codecs reflectively.
+-keep class androidx.media3.transformer.** { *; }
+-keep class androidx.media3.effect.** { *; }
+-keep class androidx.media3.common.** { *; }
+-keep class androidx.media3.muxer.** { *; }
+-keepclassmembers class androidx.media3.** {
+    <init>(...);
+}
+-dontwarn androidx.media3.**

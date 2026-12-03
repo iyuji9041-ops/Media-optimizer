@@ -6,12 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.zaswix.mediaopt.data.CompressionEngine
-import com.zaswix.mediaopt.data.ImageCompressor
-import com.zaswix.mediaopt.data.MediaPickerMetadataResolver
-import com.zaswix.mediaopt.data.MediaStoreWriter
-import com.zaswix.mediaopt.data.SettingsAndStatsRepository
-import com.zaswix.mediaopt.data.VideoCompressor
+import com.zaswix.mediaopt.data.CompressionQueueManager
 import com.zaswix.mediaopt.domain.model.BatchSummary
 import com.zaswix.mediaopt.domain.model.CompressionPreset
 import com.zaswix.mediaopt.domain.model.CompressionSettings
@@ -20,15 +15,12 @@ import com.zaswix.mediaopt.domain.model.JobStatus
 import com.zaswix.mediaopt.domain.model.LifetimeStats
 import com.zaswix.mediaopt.domain.model.MediaCompressionJob
 import com.zaswix.mediaopt.domain.model.MediaKind
-import com.zaswix.mediaopt.domain.model.SizeFormatter
 import com.zaswix.mediaopt.domain.model.VideoCodecOption
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 enum class MediaOptTab(val route: String) {
     QUEUE("queue"),
@@ -47,33 +39,30 @@ data class MediaOptUiState(
 )
 
 /**
- * Lifecycle-safe ViewModel owning the compression queue, active Media3/ImageDecoder jobs,
- * and persistent offline settings. Surviving configuration changes keeps long-running
- * video transcodes and image batches uninterrupted.
+ * Thin UI-state adapter backed by [CompressionQueueManager]. Because the queue and active
+ * coroutines live in the singleton manager while the foreground service runs, configuration
+ * changes or ViewModel recreation never interrupt ongoing compression batches.
  */
 class MediaOptViewModel(
     application: Application
 ) : AndroidViewModel(application) {
 
-    private val mediaStoreWriter = MediaStoreWriter(application)
-    private val metadataResolver = MediaPickerMetadataResolver(application)
-    private val imageCompressor = ImageCompressor(application, mediaStoreWriter)
-    private val videoCompressor = VideoCompressor(application, mediaStoreWriter)
-    private val compressionEngine = CompressionEngine(imageCompressor, videoCompressor)
-    private val settingsRepository = SettingsAndStatsRepository(application)
+    init {
+        CompressionQueueManager.init(application)
+    }
 
-    private val queueFlow = MutableStateFlow<List<MediaCompressionJob>>(emptyList())
+    private val queueFlow = CompressionQueueManager.queueFlow
     private val activeTabFlow = MutableStateFlow(MediaOptTab.QUEUE)
-    private val isImportingFlow = MutableStateFlow(false)
-    private val snackbarFlow = MutableStateFlow<String?>(null)
+    private val isImportingFlow = CompressionQueueManager.isImportingFlow
+    private val snackbarFlow = CompressionQueueManager.snackbarFlow
 
-    private val latestSettings = settingsRepository.settingsFlow.stateIn(
+    private val latestSettings = CompressionQueueManager.settingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
         initialValue = CompressionSettings()
     )
 
-    private val latestLifetimeStats = settingsRepository.lifetimeStatsFlow.stateIn(
+    private val latestLifetimeStats = CompressionQueueManager.lifetimeStatsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
         initialValue = LifetimeStats()
@@ -113,118 +102,48 @@ class MediaOptViewModel(
     }
 
     fun consumeSnackbar() {
-        snackbarFlow.value = null
+        CompressionQueueManager.consumeSnackbar()
     }
 
     fun onMediaPicked(uris: List<Uri>, forcedKind: MediaKind? = null) {
-        if (uris.isEmpty()) return
-
-        viewModelScope.launch {
-            isImportingFlow.value = true
-            try {
-                val settings = latestSettings.value
-                val existingUris = queueFlow.value.mapTo(HashSet()) { it.sourceUri }
-                val resolvedJobs = mutableListOf<MediaCompressionJob>()
-                var skippedDuplicates = 0
-
-                for (uri in uris) {
-                    if (existingUris.contains(uri)) {
-                        skippedDuplicates++
-                        continue
-                    }
-                    val job = metadataResolver.resolveJob(
-                        uri = uri,
-                        settings = settings,
-                        forcedKind = forcedKind
-                    )
-                    if (job != null) {
-                        resolvedJobs.add(job)
-                        existingUris.add(uri)
-                    }
-                }
-
-                if (resolvedJobs.isNotEmpty()) {
-                    queueFlow.update { current -> current + resolvedJobs }
-                    activeTabFlow.value = MediaOptTab.QUEUE
-                    val message = buildString {
-                        append("Added ${resolvedJobs.size} ")
-                        append(if (resolvedJobs.size == 1) "file" else "files")
-                        append(" to queue")
-                        if (skippedDuplicates > 0) {
-                            append(" ($skippedDuplicates duplicate skipped)")
-                        }
-                    }
-                    snackbarFlow.value = message
-                } else if (skippedDuplicates > 0) {
-                    snackbarFlow.value = "Selected files are already in the queue"
-                } else {
-                    snackbarFlow.value = "No supported image or video files found"
-                }
-            } finally {
-                isImportingFlow.value = false
-            }
-        }
+        CompressionQueueManager.onMediaPicked(
+            uris = uris,
+            settings = latestSettings.value,
+            forcedKind = forcedKind,
+            onItemsAdded = { activeTabFlow.value = MediaOptTab.QUEUE }
+        )
     }
 
     fun startPendingQueue() {
-        val pendingJobs = queueFlow.value.filter { it.status is JobStatus.Pending }
-        if (pendingJobs.isEmpty()) {
-            val retryable = queueFlow.value.filter {
-                it.status is JobStatus.Failed || it.status is JobStatus.Cancelled
-            }
-            if (retryable.isNotEmpty()) {
-                enqueueSpecificJobs(retryable)
-            }
-            return
-        }
-        enqueueSpecificJobs(pendingJobs)
+        CompressionQueueManager.startPendingQueue(latestSettings.value)
     }
 
     fun retryAllFailed() {
-        val retryable = queueFlow.value.filter {
-            it.status is JobStatus.Failed || it.status is JobStatus.Cancelled
-        }
-        if (retryable.isEmpty()) return
-        enqueueSpecificJobs(retryable)
+        CompressionQueueManager.retryAllFailed(latestSettings.value)
     }
 
     fun retryJob(jobId: String) {
-        val target = queueFlow.value.firstOrNull { it.id == jobId } ?: return
-        if (target.isActive) return
-        enqueueSpecificJobs(listOf(target))
+        CompressionQueueManager.retryJob(jobId, latestSettings.value)
     }
 
     fun cancelJob(jobId: String) {
-        compressionEngine.cancelJob(jobId)
-        updateJobStatus(jobId, JobStatus.Cancelled)
+        CompressionQueueManager.cancelJob(jobId)
     }
 
     fun cancelAll() {
-        compressionEngine.cancelAll()
-        queueFlow.update { items ->
-            items.map { item ->
-                if (item.status is JobStatus.Running) {
-                    item.copy(status = JobStatus.Cancelled)
-                } else {
-                    item
-                }
-            }
-        }
-        snackbarFlow.value = "Compression cancelled"
+        CompressionQueueManager.cancelAll()
     }
 
     fun removeJob(jobId: String) {
-        compressionEngine.cancelJob(jobId)
-        queueFlow.update { items -> items.filterNot { it.id == jobId } }
+        CompressionQueueManager.removeJob(jobId)
     }
 
     fun clearCompleted() {
-        queueFlow.update { items -> items.filterNot { it.status is JobStatus.Completed } }
+        CompressionQueueManager.clearCompleted()
     }
 
     fun clearAllQueue() {
-        compressionEngine.cancelAll()
-        queueFlow.value = emptyList()
+        CompressionQueueManager.clearAllQueue()
     }
 
     // --- Settings Mutations ---
@@ -311,57 +230,12 @@ class MediaOptViewModel(
     }
 
     fun resetLifetimeStats() {
-        viewModelScope.launch {
-            settingsRepository.resetLifetimeStats()
-            snackbarFlow.value = "Lifetime savings counter reset"
-        }
+        CompressionQueueManager.resetLifetimeStats()
     }
 
     private fun updateSettings(transform: (CompressionSettings) -> CompressionSettings) {
         val updated = transform(latestSettings.value)
-        viewModelScope.launch {
-            settingsRepository.saveSettings(updated)
-        }
-        // Recalculate size estimates for pending/failed/cancelled items immediately.
-        queueFlow.update { items ->
-            items.map { item ->
-                if (item.status is JobStatus.Completed || item.status is JobStatus.Running) {
-                    item
-                } else {
-                    item.copy(
-                        estimatedCompressedBytes = SizeFormatter.estimateCompressedBytes(
-                            kind = item.kind,
-                            originalBytes = item.originalBytes,
-                            width = item.width,
-                            height = item.height,
-                            durationMs = item.durationMs,
-                            settings = updated
-                        )
-                    )
-                }
-            }
-        }
-    }
-
-    private fun enqueueSpecificJobs(jobs: List<MediaCompressionJob>) {
-        val settingsSnapshot = latestSettings.value
-        compressionEngine.enqueueJobs(
-            scope = viewModelScope,
-            jobs = jobs,
-            settings = settingsSnapshot,
-            onStatusUpdate = ::updateJobStatus,
-            onJobCompletedStats = { original, compressed ->
-                settingsRepository.recordOptimization(original, compressed)
-            }
-        )
-    }
-
-    private fun updateJobStatus(jobId: String, status: JobStatus) {
-        queueFlow.update { items ->
-            items.map { item ->
-                if (item.id == jobId) item.copy(status = status) else item
-            }
-        }
+        CompressionQueueManager.saveAndRecalculateSettings(updated)
     }
 
     private fun computeBatchSummary(queue: List<MediaCompressionJob>): BatchSummary {
@@ -370,6 +244,7 @@ class MediaOptViewModel(
         var pending = 0
         var running = 0
         var completed = 0
+        var skipped = 0
         var failed = 0
         var cancelled = 0
         var totalOriginal = 0L
@@ -393,6 +268,11 @@ class MediaOptViewModel(
                     completedCompressed += status.compressedBytes
                     progressAccumulator += 1f
                 }
+                is JobStatus.Skipped -> {
+                    // Do not include skipped files in completed savings totals.
+                    skipped++
+                    progressAccumulator += 1f
+                }
                 is JobStatus.Failed -> failed++
                 is JobStatus.Cancelled -> cancelled++
             }
@@ -405,6 +285,7 @@ class MediaOptViewModel(
             pendingCount = pending,
             runningCount = running,
             completedCount = completed,
+            skippedCount = skipped,
             failedCount = failed,
             cancelledCount = cancelled,
             totalOriginalBytes = totalOriginal,
@@ -415,10 +296,8 @@ class MediaOptViewModel(
         )
     }
 
-    override fun onCleared() {
-        compressionEngine.cancelAll()
-        super.onCleared()
-    }
+    // Do not cancel active compression jobs in onCleared(); the foreground service and
+    // CompressionQueueManager keep batches running across ViewModel recreation.
 
     class Factory(private val application: Application) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

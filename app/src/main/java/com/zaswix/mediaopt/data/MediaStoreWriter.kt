@@ -1,5 +1,7 @@
 package com.zaswix.mediaopt.data
 
+import android.content.ClipData
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -8,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import com.zaswix.mediaopt.domain.model.MediaKind
 import kotlinx.coroutines.Dispatchers
@@ -166,21 +169,41 @@ class MediaStoreWriter(
     }
 
     companion object {
-        fun createViewIntent(uri: Uri, mimeType: String): Intent {
+        private fun resolveShareableUri(context: Context, uri: Uri): Uri {
+            // On API 26-28 outputs are stored as file:// URIs; convert to content:// via FileProvider
+            // to avoid FileUriExposedException when opening or sharing to external apps.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && uri.scheme == ContentResolver.SCHEME_FILE) {
+                val filePath = uri.path
+                if (!filePath.isNullOrBlank()) {
+                    return FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        File(filePath)
+                    )
+                }
+            }
+            return uri
+        }
+
+        fun createViewIntent(context: Context, uri: Uri, mimeType: String): Intent {
+            val contentUri = resolveShareableUri(context, uri)
             return Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeType)
+                setDataAndType(contentUri, mimeType)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }
 
-        fun createShareIntent(uri: Uri, mimeType: String): Intent {
+        fun createShareIntent(context: Context, uri: Uri, mimeType: String): Intent {
+            val contentUri = resolveShareableUri(context, uri)
             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                clipData = ClipData.newRawUri("", contentUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             return Intent.createChooser(sendIntent, "Share compressed file").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
         }

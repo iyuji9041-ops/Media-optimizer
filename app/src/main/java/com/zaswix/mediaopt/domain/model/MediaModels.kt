@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.media3.common.MimeTypes
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -128,6 +129,10 @@ sealed interface JobStatus {
         val reason: String
     ) : JobStatus
 
+    data class Skipped(
+        val reason: String = "Already optimized - output would be larger"
+    ) : JobStatus
+
     data object Cancelled : JobStatus
 }
 
@@ -142,6 +147,7 @@ data class MediaCompressionJob(
     val width: Int,
     val height: Int,
     val durationMs: Long = 0L,
+    val sourceBitrateKbps: Int = 0,
     val status: JobStatus = JobStatus.Pending
 ) {
     val isActive: Boolean
@@ -156,6 +162,8 @@ data class MediaCompressionJob(
     val targetOrActualBytes: Long
         get() = when (val s = status) {
             is JobStatus.Completed -> s.compressedBytes
+            // Skipped files are not re-encoded, so their size stays unchanged.
+            is JobStatus.Skipped -> originalBytes
             else -> estimatedCompressedBytes
         }
 
@@ -196,6 +204,7 @@ data class BatchSummary(
     val pendingCount: Int = 0,
     val runningCount: Int = 0,
     val completedCount: Int = 0,
+    val skippedCount: Int = 0,
     val failedCount: Int = 0,
     val cancelledCount: Int = 0,
     val totalOriginalBytes: Long = 0L,
@@ -262,8 +271,32 @@ object SizeFormatter {
     }
 
     /**
+     * Caps the target bitrate to 70% of the source bitrate when known so transcoding
+     * does not waste cycles or inflate already-efficient videos.
+     */
+    fun computeEffectiveVideoBitrateKbps(
+        targetBitrateKbps: Int,
+        sourceBitrateKbps: Int
+    ): Int {
+        return if (sourceBitrateKbps > 0) {
+            min(targetBitrateKbps.toDouble(), sourceBitrateKbps * 0.7)
+                .roundToInt()
+                .coerceIn(500, 20_000)
+        } else {
+            targetBitrateKbps.coerceIn(500, 20_000)
+        }
+    }
+
+    fun isSourceVideoAlreadyBelowTarget(
+        targetBitrateKbps: Int,
+        sourceBitrateKbps: Int
+    ): Boolean {
+        return sourceBitrateKbps > 0 && sourceBitrateKbps < targetBitrateKbps
+    }
+
+    /**
      * Estimates compressed output size deterministically from source dimensions, duration,
-     * and the selected [CompressionSettings] without decoding full media payloads.
+     * source bitrate, and the selected [CompressionSettings] without decoding full media payloads.
      */
     fun estimateCompressedBytes(
         kind: MediaKind,
@@ -271,7 +304,8 @@ object SizeFormatter {
         width: Int,
         height: Int,
         durationMs: Long,
-        settings: CompressionSettings
+        settings: CompressionSettings,
+        sourceBitrateKbps: Int = 0
     ): Long {
         if (originalBytes <= 0L) return 0L
         return when (kind) {
@@ -287,21 +321,30 @@ object SizeFormatter {
                     .coerceIn(0.18, 0.92)
                 val formatMultiplier = if (settings.imageFormat == ImageOutputFormat.WEBP) 0.78 else 1.0
                 val estimated = (originalBytes * dimScale * qualityFactor * formatMultiplier).roundToLong()
-                estimated.coerceIn(max(12_000L, (originalBytes * 0.06).roundToLong()), originalBytes)
+                val minFloor = min(originalBytes, max(12_000L, (originalBytes * 0.06).roundToLong()))
+                estimated.coerceIn(minFloor, originalBytes)
             }
 
             MediaKind.VIDEO -> {
-                val videoBps = settings.videoBitrateKbps.toDouble() * 1000.0
+                // Videos already below the target bitrate are skipped up front, so keep original size.
+                if (isSourceVideoAlreadyBelowTarget(settings.videoBitrateKbps, sourceBitrateKbps)) {
+                    return originalBytes
+                }
+
+                val effectiveBitrateKbps = computeEffectiveVideoBitrateKbps(
+                    targetBitrateKbps = settings.videoBitrateKbps,
+                    sourceBitrateKbps = sourceBitrateKbps
+                )
+                val videoBps = effectiveBitrateKbps.toDouble() * 1000.0
                 val audioBps = if (settings.removeVideoAudio) 0.0 else 128_000.0
                 val codecEfficiency = if (settings.videoCodec == VideoCodecOption.H265) 0.86 else 1.0
                 if (durationMs > 0L) {
                     val durationSec = durationMs / 1000.0
                     val estimatedByBitrate = ((videoBps + audioBps) * codecEfficiency / 8.0 * durationSec)
                         .roundToLong()
-                    estimatedByBitrate.coerceIn(
-                        max(50_000L, (originalBytes * 0.08).roundToLong()),
-                        (originalBytes * 0.95).roundToLong().coerceAtLeast(1L)
-                    )
+                    // Cap at originalBytes instead of 0.95*originalBytes so small clips never show fake savings.
+                    val minFloor = min(originalBytes, max(50_000L, (originalBytes * 0.08).roundToLong()))
+                    estimatedByBitrate.coerceIn(minFloor, originalBytes)
                 } else {
                     val fallbackRatio = when (settings.preset) {
                         CompressionPreset.HIGH_QUALITY -> 0.58
@@ -309,7 +352,7 @@ object SizeFormatter {
                         CompressionPreset.COMPACT -> 0.22
                         CompressionPreset.CUSTOM -> 0.42
                     }
-                    (originalBytes * fallbackRatio).roundToLong().coerceAtLeast(1L)
+                    (originalBytes * fallbackRatio).roundToLong().coerceIn(1L, originalBytes)
                 }
             }
         }

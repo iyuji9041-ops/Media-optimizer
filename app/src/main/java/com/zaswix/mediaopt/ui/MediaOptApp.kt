@@ -1,8 +1,11 @@
 package com.zaswix.mediaopt.ui
 
+import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -55,6 +58,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -138,6 +142,24 @@ fun MediaOptApp() {
         }
     }
 
+    // Request notification permission on API 33+ so the foreground service can display batch progress.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        viewModel.startPendingQueue()
+    }
+
+    val startCompressionWithNotificationCheck: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startPendingQueue()
+        }
+    }
+
     LaunchedEffect(uiState.snackbarMessage) {
         val message = uiState.snackbarMessage
         if (!message.isNullOrBlank()) {
@@ -153,7 +175,7 @@ fun MediaOptApp() {
 
     val openOutputFile: (Uri, String) -> Unit = { uri, mimeType ->
         val launched = runCatching {
-            context.startActivity(MediaStoreWriter.createViewIntent(uri, mimeType))
+            context.startActivity(MediaStoreWriter.createViewIntent(context, uri, mimeType))
         }.isSuccess
         if (!launched) {
             coroutineScope.launch {
@@ -164,7 +186,7 @@ fun MediaOptApp() {
 
     val shareOutputFile: (Uri, String) -> Unit = { uri, mimeType ->
         val launched = runCatching {
-            context.startActivity(MediaStoreWriter.createShareIntent(uri, mimeType))
+            context.startActivity(MediaStoreWriter.createShareIntent(context, uri, mimeType))
         }.isSuccess
         if (!launched) {
             coroutineScope.launch {
@@ -250,7 +272,7 @@ fun MediaOptApp() {
                                         safDocumentLauncher.launch(arrayOf("image/*", "video/*"))
                                     },
                                     onOpenPresets = { viewModel.selectTab(MediaOptTab.PRESETS) },
-                                    onStartCompression = viewModel::startPendingQueue,
+                                    onStartCompression = startCompressionWithNotificationCheck,
                                     onCancelAll = viewModel::cancelAll,
                                     onRetryFailed = viewModel::retryAllFailed,
                                     onClearCompleted = viewModel::clearCompleted,

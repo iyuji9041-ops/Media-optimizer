@@ -546,7 +546,7 @@ private fun QueueHeaderBar(
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (summary.completedCount > 0) {
+            if (summary.completedCount > 0 || summary.skippedCount > 0) {
                 TextButton(
                     onClick = onClearCompleted,
                     modifier = Modifier.testTag("clear_completed_button")
@@ -728,14 +728,14 @@ private fun MediaJobCard(
                         style = MediaOptMonoStyles.CompactTelemetry,
                         color = MaterialTheme.colorScheme.outline
                     )
-                    val targetPrefix = if (status is JobStatus.Completed) "" else "~"
+                    val targetPrefix = if (status is JobStatus.Completed || status is JobStatus.Skipped) "" else "~"
                     Text(
                         text = "$targetPrefix${SizeFormatter.formatBytes(job.targetOrActualBytes)}",
                         style = MediaOptMonoStyles.CardMetric,
-                        color = if (status is JobStatus.Completed) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
+                        color = when (status) {
+                            is JobStatus.Completed -> MaterialTheme.colorScheme.secondary
+                            is JobStatus.Skipped -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> MaterialTheme.colorScheme.onSurface
                         }
                     )
 
@@ -887,6 +887,22 @@ private fun MediaJobCard(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(stringResource(R.string.action_retry_item))
                     }
+                }
+            }
+
+            is JobStatus.Skipped -> {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Start,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MetadataTag(
+                        text = stringResource(R.string.status_skipped),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("skipped_chip_${job.id}")
+                    )
                 }
             }
 

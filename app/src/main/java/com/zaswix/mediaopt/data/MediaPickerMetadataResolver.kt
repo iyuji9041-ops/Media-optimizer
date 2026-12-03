@@ -53,6 +53,7 @@ class MediaPickerMetadataResolver(
         var width = 0
         var height = 0
         var durationMs = 0L
+        var sourceBitrateKbps = 0
 
         when (kind) {
             MediaKind.IMAGE -> {
@@ -71,6 +72,7 @@ class MediaPickerMetadataResolver(
                 width = meta.width
                 height = meta.height
                 durationMs = meta.durationMs
+                sourceBitrateKbps = meta.bitrateKbps
             }
         }
 
@@ -80,7 +82,8 @@ class MediaPickerMetadataResolver(
             width = width,
             height = height,
             durationMs = durationMs,
-            settings = settings
+            settings = settings,
+            sourceBitrateKbps = sourceBitrateKbps
         )
 
         MediaCompressionJob(
@@ -93,7 +96,8 @@ class MediaPickerMetadataResolver(
             estimatedCompressedBytes = estimatedBytes,
             width = width,
             height = height,
-            durationMs = durationMs
+            durationMs = durationMs,
+            sourceBitrateKbps = sourceBitrateKbps
         )
     }
 
@@ -171,7 +175,8 @@ class MediaPickerMetadataResolver(
     private data class VideoMetadata(
         val width: Int = 0,
         val height: Int = 0,
-        val durationMs: Long = 0L
+        val durationMs: Long = 0L,
+        val bitrateKbps: Int = 0
     )
 
     private fun readVideoMetadata(uri: Uri): VideoMetadata {
@@ -186,11 +191,16 @@ class MediaPickerMetadataResolver(
                 ?.toIntOrNull() ?: 0
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
+            val bitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
+                ?.toLongOrNull() ?: 0L
+            // Convert bps to kbps so we can detect already-small videos and cap target bitrate.
+            val bitrateKbps = if (bitrateBps > 0L) (bitrateBps / 1000L).toInt().coerceAtLeast(1) else 0
             val swapped = rotation == 90 || rotation == 270
             VideoMetadata(
                 width = if (swapped) rawH else rawW,
                 height = if (swapped) rawW else rawH,
-                durationMs = duration.coerceAtLeast(0L)
+                durationMs = duration.coerceAtLeast(0L),
+                bitrateKbps = bitrateKbps
             )
         } catch (_: Exception) {
             VideoMetadata()

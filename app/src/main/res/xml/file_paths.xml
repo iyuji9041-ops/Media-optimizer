@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Exposes app-scoped external Pictures/Movies directories used on API 26-28 -->
+    <external-files-path
+        name="external_media"
+        path="." />
+    <!-- Fallback when external storage is unavailable -->
+    <files-path
+        name="internal_media"
+        path="." />
+</paths>

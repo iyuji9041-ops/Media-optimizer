@@ -55,4 +55,10 @@
     <string name="status_cancelled">Cancelled</string>
     <string name="status_failed">Failed</string>
     <string name="status_completed">Saved</string>
+    <string name="status_skipped">Already optimized</string>
+
+    <!-- Foreground notification -->
+    <string name="notification_channel_name">Media Compression</string>
+    <string name="notification_channel_description">Shows ongoing compression batch progress</string>
+    <string name="notification_compressing_title">Compressing %1$d of %2$d</string>
 </resources>

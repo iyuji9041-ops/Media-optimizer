@@ -20,6 +20,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.zaswix.mediaopt.domain.model.CompressionSettings
 import com.zaswix.mediaopt.domain.model.MediaKind
+import com.zaswix.mediaopt.domain.model.SizeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -29,12 +30,18 @@ import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-data class VideoCompressionOutput(
-    val savedMedia: SavedMediaResult,
-    val outputWidth: Int,
-    val outputHeight: Int,
-    val elapsedMs: Long
-)
+sealed interface VideoCompressionResult {
+    data class Completed(
+        val savedMedia: SavedMediaResult,
+        val outputWidth: Int,
+        val outputHeight: Int,
+        val elapsedMs: Long
+    ) : VideoCompressionResult
+
+    data class Skipped(
+        val reason: String
+    ) : VideoCompressionResult
+}
 
 /**
  * Offline video compression engine backed by Jetpack Media3 [Transformer].
@@ -56,11 +63,25 @@ class VideoCompressor(
     suspend fun compress(
         sourceUri: Uri,
         displayName: String,
+        originalBytes: Long,
         sourceWidth: Int,
         sourceHeight: Int,
+        sourceBitrateKbps: Int,
         settings: CompressionSettings,
         onProgress: (Float, String) -> Unit
-    ): VideoCompressionOutput {
+    ): VideoCompressionResult {
+        // Skip up front when source bitrate is already below the requested target bitrate.
+        if (SizeFormatter.isSourceVideoAlreadyBelowTarget(settings.videoBitrateKbps, sourceBitrateKbps)) {
+            return VideoCompressionResult.Skipped(
+                reason = "Already optimized - output would be larger"
+            )
+        }
+
+        val effectiveBitrateKbps = SizeFormatter.computeEffectiveVideoBitrateKbps(
+            targetBitrateKbps = settings.videoBitrateKbps,
+            sourceBitrateKbps = sourceBitrateKbps
+        )
+
         val startTime = System.currentTimeMillis()
         val tempOutputFile = withContext(Dispatchers.IO) {
             File.createTempFile("mediaopt_vid_", ".mp4", appContext.cacheDir)
@@ -75,11 +96,22 @@ class VideoCompressor(
                 sourceWidth = sourceWidth,
                 sourceHeight = sourceHeight,
                 outputPath = tempOutputFile.absolutePath,
+                effectiveBitrateKbps = effectiveBitrateKbps,
                 settings = settings,
                 onProgress = onProgress
             )
 
             coroutineContext.ensureActive()
+
+            // Discard output without publishing if transcoding did not reduce file size.
+            val outputBytes = withContext(Dispatchers.IO) { tempOutputFile.length() }
+            if (originalBytes > 0L && outputBytes >= originalBytes) {
+                withContext(Dispatchers.IO) { tempOutputFile.delete() }
+                return VideoCompressionResult.Skipped(
+                    reason = "Already optimized - output would be larger"
+                )
+            }
+
             onProgress(0.96f, "Saving to MediaStore")
 
             val saved = mediaStoreWriter.publishFile(
@@ -96,7 +128,7 @@ class VideoCompressor(
 
             onProgress(1f, "Completed")
 
-            return VideoCompressionOutput(
+            return VideoCompressionResult.Completed(
                 savedMedia = saved,
                 outputWidth = outW,
                 outputHeight = outH,
@@ -117,6 +149,7 @@ class VideoCompressor(
         sourceWidth: Int,
         sourceHeight: Int,
         outputPath: String,
+        effectiveBitrateKbps: Int,
         settings: CompressionSettings,
         onProgress: (Float, String) -> Unit
     ): ExportResult = withContext(Dispatchers.Main.immediate) {
@@ -145,7 +178,7 @@ class VideoCompressor(
                 .build()
 
             val videoEncoderSettings = VideoEncoderSettings.Builder()
-                .setBitrate(settings.videoBitrateKbps.coerceIn(500, 20_000) * 1000)
+                .setBitrate(effectiveBitrateKbps.coerceIn(500, 20_000) * 1000)
                 .build()
 
             val encoderFactory = DefaultEncoderFactory.Builder(appContext)

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        MediaOpt is 100% offline and privacy-first:
+        - No INTERNET or ACCESS_NETWORK_STATE permissions.
+        - No broad storage permissions (READ_EXTERNAL_STORAGE / READ_MEDIA_*).
+        - Uses Android Photo Picker (PickMultipleVisualMedia) and Storage Access Framework
+          (OpenMultipleDocuments) for zero-permission media selection.
+        - Uses MediaStore scoped output on API 29+ (Pictures/MediaOpt and Movies/MediaOpt)
+          and app-external media storage fallback on API 26-28 without broad permissions.
+    -->
+
+    <application
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MediaOpt">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/Theme.MediaOpt"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+
+</manifest>

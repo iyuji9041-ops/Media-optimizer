@@ -1,0 +1,58 @@
+<resources>
+    <string name="app_name">MediaOpt</string>
+    <string name="app_subtitle">Offline Studio Optimizer</string>
+    <string name="offline_badge_label">100% On-Device</string>
+
+    <!-- Navigation -->
+    <string name="nav_queue">Queue</string>
+    <string name="nav_presets">Presets</string>
+    <string name="nav_summary">Summary</string>
+
+    <!-- Actions -->
+    <string name="action_add_photos">Add Photos</string>
+    <string name="action_add_videos">Add Videos</string>
+    <string name="action_add_files">Browse Files</string>
+    <string name="action_compress_queue">Compress Queue</string>
+    <string name="action_compress_items">Compress %1$d Items</string>
+    <string name="action_compress_single">Compress 1 Item</string>
+    <string name="action_cancel_all">Cancel All</string>
+    <string name="action_retry_failed">Retry Failed</string>
+    <string name="action_clear_done">Clear Done</string>
+    <string name="action_clear_all">Clear All</string>
+    <string name="action_open_output">Open</string>
+    <string name="action_share_output">Share</string>
+    <string name="action_cancel_item">Cancel</string>
+    <string name="action_retry_item">Retry</string>
+    <string name="action_remove_item">Remove</string>
+    <string name="action_reset_stats">Reset Lifetime Counter</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_media_thumbnail">Media preview thumbnail</string>
+    <string name="cd_add_photos">Select photos from gallery</string>
+    <string name="cd_add_videos">Select videos from gallery</string>
+    <string name="cd_browse_files">Select media files using document picker</string>
+    <string name="cd_remove_job">Remove item from queue</string>
+    <string name="cd_cancel_job">Cancel compression job</string>
+    <string name="cd_retry_job">Retry compression job</string>
+    <string name="cd_open_file">Open compressed file</string>
+    <string name="cd_share_file">Share compressed file</string>
+    <string name="cd_offline_shield">Offline local processing badge</string>
+
+    <!-- Empty states & headers -->
+    <string name="queue_empty_title">Ready for Local Compression</string>
+    <string name="queue_empty_body">Select photos or videos to shrink file sizes on-device. EXIF metadata is preserved where configured, and outputs save cleanly into your MediaOpt folder.</string>
+    <string name="summary_empty_title">No Completed Exports Yet</string>
+    <string name="summary_empty_body">Run a batch from the Queue tab to inspect byte-for-byte savings, average reduction ratios, and saved MediaStore outputs.</string>
+
+    <!-- Settings sections -->
+    <string name="section_presets">Compression Profiles</string>
+    <string name="section_image_engine">Image Pipeline</string>
+    <string name="section_video_engine">Video Transformer</string>
+    <string name="section_output_storage">Output and Appearance</string>
+
+    <!-- Status labels -->
+    <string name="status_pending">Queued</string>
+    <string name="status_cancelled">Cancelled</string>
+    <string name="status_failed">Failed</string>
+    <string name="status_completed">Saved</string>
+</resources>

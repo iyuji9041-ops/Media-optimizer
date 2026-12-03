@@ -1,0 +1,6 @@
+{
+  "name": "MediaOpt",
+  "description": "100% offline Android image and video compressor with EXIF preservation, Media3 Transformer, and MediaStore output.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

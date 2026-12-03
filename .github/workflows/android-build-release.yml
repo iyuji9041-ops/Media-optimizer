@@ -47,15 +47,16 @@ jobs:
 
           if [ -z "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
             keytool -genkeypair -v \
+              -storetype PKCS12 \
               -keystore "${RUNNER_TEMP}/release-upload.jks" \
-              -storepass "mediaopt_ci_store" \
+              -storepass "mediaopt_ci_pass" \
               -alias upload \
-              -keypass "mediaopt_ci_key" \
+              -keypass "mediaopt_ci_pass" \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=MediaOpt,O=Zaswix,C=US"
             echo "KEYSTORE_PATH=${RUNNER_TEMP}/release-upload.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=mediaopt_ci_store" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=mediaopt_ci_key" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=mediaopt_ci_pass" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=mediaopt_ci_pass" >> "$GITHUB_ENV"
           else
             echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 --decode > "${RUNNER_TEMP}/release-upload.jks"
             echo "KEYSTORE_PATH=${RUNNER_TEMP}/release-upload.jks" >> "$GITHUB_ENV"
